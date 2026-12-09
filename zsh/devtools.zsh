@@ -38,6 +38,15 @@ if command -v eza >/dev/null; then
 fi
 export BAT_THEME="${BAT_THEME:-ansi}"
 
+# --- cmux diff viewer shortcuts (only work inside cmux terminals) -----------
+# dif = uncommitted, difs = staged, difb = branch vs main. Extra args pass through,
+# e.g. `difb --base origin/develop` or `dif --repo ~/Developer/speedcam`.
+if [[ -n "$CMUX_SOCKET_PATH" ]] && command -v cmux >/dev/null; then
+  dif()  { cmux diff --unstaged --font-size 13 --focus true "$@"; }
+  difs() { cmux diff --staged   --font-size 13 --focus true "$@"; }
+  difb() { cmux diff --branch   --font-size 13 --focus true "$@"; }
+fi
+
 # --- Starship prompt ---------------------------------------------------------
 if command -v starship >/dev/null; then
   export STARSHIP_CONFIG="$DOTFILES/starship.toml"
