@@ -1,0 +1,33 @@
+# Minimal Starship prompt: folder · branch status · language versions · slow-command time
+# Git status uses symbols (+ staged, ! modified, ? untracked, ⇡⇣ ahead/behind), not red/green.
+add_newline = false
+format = "$directory$git_branch$git_status$nodejs$python$cmd_duration$line_break$character"
+
+[directory]
+style = "bold cyan"
+truncation_length = 3
+truncate_to_repo = false
+
+[git_branch]
+format = "[⎇ $branch]($style) "
+style = "blue"
+
+[git_status]
+style = "bold magenta"
+
+[nodejs]
+format = "[node $version]($style) "
+style = "dimmed white"
+
+[python]
+format = "[py $version]($style) "
+style = "dimmed white"
+
+[cmd_duration]
+min_time = 3000
+format = "[took $duration]($style) "
+style = "yellow"
+
+[character]
+success_symbol = "[❯](bold blue)"
+error_symbol = "[✗](bold yellow)"
