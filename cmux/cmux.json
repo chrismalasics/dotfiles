@@ -1,0 +1,31 @@
+{
+  // Applies to every pane whose folder is under ~/Developer.
+  // Adds a "Show changes" button to each pane's toolbar, like Warp's Code Review button.
+  "actions": {
+    "show-changes": {
+      "type": "command",
+      "title": "Show changes",
+      "subtitle": "Open this branch's changes in the diff viewer",
+      "keywords": ["diff", "review", "changes", "git"],
+      // Runs in a short-lived helper tab so it never types into a running agent.
+      // cmux 0.65.2 drops about half of all larger socket requests at random
+      // (manaflow-ai/cmux#21222), so this retries socket errors up to 12 times.
+      // Any other error (not a git folder, for example) is shown and the tab stays open.
+      "command": "n=0; until e=$(cmux diff --branch --focus true 2>&1); do n=$((n+1)); case \"$e\" in *ocket*) [ $n -lt 12 ] && continue;; esac; echo \"$e\"; echo 'Press Enter to close this tab.'; read -r _; break; done; exit",
+      "target": "newTabInCurrentPane",
+      "icon": { "type": "symbol", "name": "plusminus" }
+    }
+  },
+  "ui": {
+    "surfaceTabBar": {
+      // This list replaces the default buttons, so the four defaults are listed too.
+      "buttons": [
+        "cmux.newTerminal",
+        "cmux.newBrowser",
+        { "action": "show-changes", "tooltip": "Show changes (diff viewer)" },
+        "cmux.splitRight",
+        "cmux.splitDown"
+      ]
+    }
+  }
+}
