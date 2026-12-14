@@ -1,8 +1,13 @@
 #!/bin/sh
 # Run by the ± "Show changes" button in cmux.json, in a short-lived helper tab.
-# Opens the branch diff as a split beside the current pane. Any diff viewer
-# already open in this workspace is closed first, so each click refreshes the
-# one diff pane instead of stacking new ones. Then the helper tab closes itself.
+# Opens the branch diff as a split beside the current pane, then closes the
+# viewer from the previous click, so clicks refresh one tab instead of stacking.
+# Viewers opened by anything else (claude/diff-pane-hook.sh, or you) are left
+# alone. Then the helper tab closes itself.
+
+umask 077
+state="${XDG_STATE_HOME:-$HOME/.local/state}/cmux-diff-pane"
+saved="$state/button.$CMUX_WORKSPACE_ID"
 
 # cmux 0.65.2 drops about half of all larger socket requests at random
 # (manaflow-ai/cmux#21222), so socket errors are retried with a short pause.
@@ -19,30 +24,21 @@ retry() {
   printf '%s\n' "$out"
 }
 
-# Close diff viewers left over from earlier clicks in this workspace.
-retry cmux --json tree --workspace "$CMUX_WORKSPACE_ID" 2>/dev/null |
-  python3 -c '
-import json, sys
-try:
-    tree = json.load(sys.stdin)
-except ValueError:
-    sys.exit()
-def walk(o):
-    if isinstance(o, dict):
-        if str(o.get("url", "")).startswith("cmux-diff-viewer://") and o.get("ref"):
-            print(o["ref"])
-        for v in o.values():
-            walk(v)
-    elif isinstance(o, list):
-        for v in o:
-            walk(v)
-walk(tree)' |
-  while read -r ref; do
-    retry cmux close-surface --surface "$ref" --workspace "$CMUX_WORKSPACE_ID" >/dev/null
-  done
-
-if ! err=$(retry cmux diff --branch --focus true); then
-  printf '%s\n' "$err"
+if ! opened=$(retry cmux diff --branch --focus true); then
+  printf '%s\n' "$opened"
   echo 'Press Enter to close this tab.'
   read -r _
+  exit
+fi
+
+old=$(cat "$saved" 2>/dev/null)
+mkdir -p "$state" && chmod 700 "$state"
+printf '%s' "$opened" | grep -o 'surface=surface:[0-9]*' | head -1 | cut -d= -f2 >"$saved"
+
+# cmux can reuse surface numbers, so only close it if it is still a diff viewer,
+# and not the new one or one that belongs to a Claude session.
+if [ -n "$old" ] && [ "$old" != "$(cat "$saved")" ] &&
+    ! cat "$state"/*/[bt].ref 2>/dev/null | grep -qx "$old" && retry cmux tree --workspace "$CMUX_WORKSPACE_ID" |
+    grep -q "$old \[browser\].*cmux-diff-viewer://"; then
+  retry cmux close-surface --surface "$old" --workspace "$CMUX_WORKSPACE_ID" >/dev/null
 fi

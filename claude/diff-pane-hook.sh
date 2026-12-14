@@ -1,7 +1,6 @@
 #!/bin/bash
 # Claude Code hooks that keep cmux's built-in diff viewer open beside a Claude
-# session, like cmux-hub does, but with cmux's own viewer (file tree, Viewed
-# checkboxes, word wrap, comments to the agent).
+# session (file tree, Viewed checkboxes, word wrap, comments to the agent).
 #
 #   diff-pane-hook.sh start        SessionStart (matcher startup|resume)
 #   diff-pane-hook.sh turn-start   UserPromptSubmit: snapshot the repo
@@ -9,36 +8,70 @@
 #   diff-pane-hook.sh stop         SessionEnd
 #
 # Two tabs in the diff pane:
-#   Branch diff  `cmux diff --branch`. cmux's viewer is a snapshot, so after
-#                each turn it is replaced, but only when the diff changed.
-#   Last turn    what the last Claude turn changed, including new files.
-#                cmux's own "Last turn" source only works for Codex-style
-#                agents, not Claude Code (as of cmux 0.65.2), so this
-#                snapshots the work tree when you send a message (into a
-#                throwaway git index; nothing is committed or staged) and
-#                diffs it against the work tree when Claude finishes.
-#                Your own edits during the turn show up too.
+#   Branch diff       `cmux diff --branch`. cmux's viewer is a snapshot, so
+#                     after each turn it is replaced, but only when the diff
+#                     changed.
+#   Claude last turn  what the last Claude turn changed, including new files.
+#                     cmux's own "Last turn" source only works for Codex-style
+#                     agents, not Claude Code (as of cmux 0.65.2), so this
+#                     snapshots the work tree when you send a message and diffs
+#                     it against the work tree when Claude finishes. Your own
+#                     edits during the turn show up too.
 # Close either tab yourself and it stays closed until the next session.
 # Only in cmux terminals inside a git repo. Skip with CMUX_DIFF_PANE=0.
+#
+# Snapshots never touch the repo: the index and the git objects they need go in
+# this script's own state folder, readable only by you and deleted when the
+# session ends. To keep prompts fast, untracked files over 5 MB are left out, and
+# there is no Claude last turn tab while the rest add up to more than 50 MB.
 
 set -u
+umask 077
 mode="${1:-}"
-input="$(cat 2>/dev/null || true)"
 
 [ -n "${CMUX_SURFACE_ID:-}" ] || exit 0
 [ "${CMUX_DIFF_PANE:-1}" = "0" ] && exit 0
 case "$CMUX_SURFACE_ID" in *[!A-Za-z0-9-]*) exit 0 ;; esac
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/cmux-diff-pane"
-mkdir -p "$STATE"
-# Per terminal: S.repo, S.log; per tab (b = branch, t = last turn):
-# S.<tab>.ref (viewer surface), S.<tab>.closed; S.b.hash; S.t.base, S.t.patch
-S="$STATE/$CMUX_SURFACE_ID"
-LOG="$S.log"
+MAX_FILE=5242880
+MAX_TOTAL=52428800
 
-field() { printf '%s' "$input" | python3 -c 'import json,sys
-try: print(json.load(sys.stdin).get(sys.argv[1], ""))
-except Exception: pass' "$1"; }
+# Look only at the repo the session is in, and never write to it: no index
+# refresh, no repo hooks, no file watcher.
+unset $(git rev-parse --local-env-vars 2>/dev/null)
+export GIT_OPTIONAL_LOCKS=0
+repo_git() {
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.splitIndex=false -C "$root" "$@"
+}
+
+# ---- which Claude session is this? -------------------------------------------
+# Each session gets its own folder, $STATE/<terminal>_<claude pid>_<random>, so a
+# `claude` run inside another session can't disturb the outer one's panes.
+
+is_claude() {       # is process $1 a running Claude Code?
+  case "$(ps -o comm= -p "$1" 2>/dev/null)" in
+    claude|*/claude|*/claude/versions/*) return 0 ;;
+  esac
+  return 1
+}
+
+has_ended() {       # is Claude process $1 definitely gone? (0 = it was never identified)
+  [ "$1" = 0 ] && return 1
+  kill -0 "$1" 2>/dev/null || return 0
+  [ -n "$(ps -o comm= -p "$1" 2>/dev/null)" ] && ! is_claude "$1"
+}
+
+claude_pid() {      # nearest Claude Code above this script, or 0 if not found
+  local p=$PPID
+  while [ "${p:-0}" -gt 1 ]; do
+    is_claude "$p" && { echo "$p"; return; }
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+  done
+  echo 0
+}
+
+# ---- cmux --------------------------------------------------------------------
 
 # cmux 0.65.2 drops larger socket requests at random (manaflow-ai/cmux#21222).
 retry() {
@@ -51,27 +84,21 @@ retry() {
   printf '%s\n' "$out"
 }
 
-viewer_exists() {   # is surface $1 still open in this workspace?
-  retry cmux tree --workspace "$CMUX_WORKSPACE_ID" | grep -q "$1 \[browser\]"
+viewer_state() {    # is $1 an open diff viewer? prints open, gone or unknown
+  local out
+  out="$(retry cmux tree --workspace "$CMUX_WORKSPACE_ID")" || { echo unknown; return; }
+  case "$out" in *surface:*) ;; *) echo unknown; return ;; esac
+  case "$(printf '%s\n' "$out" | grep "$1 \[browser\]")" in
+    *cmux-diff-viewer://*) echo open ;;
+    "") echo gone ;;
+    *://*) echo gone ;;     # number now used by an ordinary browser tab
+    *) echo unknown ;;
+  esac
 }
 
-diff_hash() {       # changes when commits, edits or untracked files change
-  ( cd "$1" || exit
-    git rev-parse HEAD 2>/dev/null
-    git diff HEAD --no-ext-diff 2>/dev/null
-    git ls-files -o --exclude-standard -z 2>/dev/null | xargs -0 shasum 2>/dev/null
-  ) | shasum | cut -c1-40
-}
-
-snapshot() {        # print a git tree id for the work tree of repo $1, untracked files included
-  local idx tmp tree
-  idx="$(git -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null)" || return 1
-  tmp="$(mktemp "$STATE/index.XXXXXX")" || return 1
-  cp "$idx" "$tmp" 2>/dev/null   # start from git's index so only changed files are re-read
-  GIT_INDEX_FILE="$tmp" git -C "$1" add -A >/dev/null 2>&1
-  tree="$(GIT_INDEX_FILE="$tmp" git -C "$1" write-tree 2>/dev/null)"
-  rm -f "$tmp"
-  [ -n "$tree" ] && echo "$tree"
+close_ref() {       # close viewer $1, but never anything that isn't a diff viewer
+  [ -n "$1" ] && [ "$(viewer_state "$1")" = open ] || return 0
+  retry cmux close-surface --surface "$1" --workspace "$CMUX_WORKSPACE_ID" >/dev/null
 }
 
 focused() {
@@ -80,109 +107,260 @@ try: print(json.load(sys.stdin)["focused"]["surface_ref"])
 except Exception: pass'
 }
 
-open_viewer() {     # open_viewer <tab> <repo> <cmux diff args...>: open beside the Claude terminal
-  local tab="$1" root="$2" out ref
-  shift 2
-  out="$(cd "$root" && retry cmux diff "$@" --no-focus \
-          --surface "$CMUX_SURFACE_ID" --workspace "$CMUX_WORKSPACE_ID")" || {
-    echo "$(date +%T) open $tab failed: $out" >>"$LOG"; return 1; }
-  ref="$(printf '%s' "$out" | grep -o 'surface=surface:[0-9]*' | cut -d= -f2)"
-  [ -n "$ref" ] || return 1
-  echo "$ref" >"$S.$tab.ref"
-}
-
 # --no-focus isn't honoured when a viewer opens as a tab in an existing pane,
 # and cmux moves focus a moment after `cmux diff` returns. So note where focus
-# was before opening anything, and afterwards put it back if it landed on one
-# of our viewers.
+# was before opening anything, and put it back once if it lands on our viewer.
 restore_focus() {   # restore_focus <surface focused before>
   local before="$1" now i
   [ -n "$before" ] || return 0
   for i in 1 2 3 4; do
     sleep 0.4
     now="$(focused)"
-    [ "$now" = "$before" ] && continue
-    if [ "$now" = "$(cat "$S.b.ref" 2>/dev/null)" ] || [ "$now" = "$(cat "$S.t.ref" 2>/dev/null)" ]; then
+    [ -n "$now" ] && [ "$now" != "$before" ] || continue
+    if [ "$now" = "$(ref_of b)" ] || [ "$now" = "$(ref_of t)" ]; then
       retry cmux focus-panel --panel "$before" >/dev/null
+      return 0
     fi
   done
 }
 
-close_ref() {
-  [ -n "$1" ] && retry cmux close-surface --surface "$1" --workspace "$CMUX_WORKSPACE_ID" >/dev/null
-}
+# ---- tabs (b = Branch diff, t = Claude last turn) ----------------------------
+
+ref_of() { cat "$D/$1.ref" 2>/dev/null; }
 
 tab_wanted() {      # false once you have closed tab $1 yourself
-  [ -f "$S.$1.closed" ] && return 1
-  if [ -f "$S.$1.ref" ] && ! viewer_exists "$(cat "$S.$1.ref")"; then
-    touch "$S.$1.closed"; rm -f "$S.$1.ref"; return 1
-  fi
+  local tab="$1"
+  [ -f "$D/$tab.closed" ] && return 1
+  [ -f "$D/$tab.ref" ] || return 0
+  case "$(viewer_state "$(ref_of "$tab")")" in
+    open) return 0 ;;
+    gone) : >"$D/$tab.closed"; rm -f "${D:?}/$tab.ref" ;;
+  esac
+  return 1          # when cmux can't say, leave the tab alone this time
+}
+
+replace_tab() {     # replace_tab <tab> <cmux diff args...>: open the new one, then close the old
+  local tab="$1" old out ref i
+  shift
+  old="$(ref_of "$tab")"
+  out="$(cd "$root" && retry cmux diff "$@" --no-focus \
+          --surface "$CMUX_SURFACE_ID" --workspace "$CMUX_WORKSPACE_ID")" || {
+    echo "$(date +%T) open $tab failed: $out"; return 1; }
+  ref="$(printf '%s' "$out" | grep -o 'surface=surface:[0-9]*' | head -1 | cut -d= -f2)"
+  [ -n "$ref" ] || return 1
+  echo "$ref" >"$D/$tab.ref"
+  # cmux lists a new viewer only after a moment, and can't close it before that.
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(viewer_state "$ref")" = open ] && break
+    sleep 0.2
+  done
+  # If the session ended meanwhile its folder is gone, so nobody else will close this.
+  if [ ! -f "$D/$tab.ref" ]; then close_ref "$ref"; return 1; fi
+  close_ref "$old"
   return 0
 }
 
-replace_tab() {     # replace_tab <tab> <repo> <cmux diff args...>: open the new one, then close the old
-  local old
-  old="$(cat "$S.$1.ref" 2>/dev/null)"
-  open_viewer "$@" || return 1
-  close_ref "$old"
+# ---- git ---------------------------------------------------------------------
+
+branch_hash() {     # changes when commits, tracked files or the base branch change
+  local head diff
+  head="$(repo_git rev-parse --verify -q HEAD)" || return 1
+  diff="$(set -o pipefail; repo_git diff HEAD --no-ext-diff | shasum)" || return 1
+  echo "$head $diff $(repo_git rev-parse --verify -q origin/HEAD) $(repo_git rev-parse --verify -q main)" |
+    shasum | cut -c1-40
+}
+
+private_git() {     # git with new objects written to $D/objects instead of the repo
+  local alt
+  alt="$(repo_git rev-parse --path-format=absolute --git-path objects)" || return 1
+  case "$alt" in *[:\"\\]*) alt="\"$(printf '%s' "$alt" | sed 's/[\"\\]/\\&/g')\"" ;; esac
+  GIT_OBJECT_DIRECTORY="$D/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$alt" repo_git "$@"
+}
+
+snapshot() (        # print a git tree id for the work tree, untracked files included
+  set -o pipefail   # a failed scan must not look like deleted files
+  idx="${D:?}/index.$$"
+  real="$(repo_git rev-parse --path-format=absolute --git-path index)" || exit 1
+  # Start from git's index so only changed files are re-read. A new repo has none.
+  [ ! -f "$real" ] || cp "$real" "$idx" || exit 1
+  trap 'rm -f "${D:?}/index.$$" "${D:?}/index.$$.lock"' EXIT
+  export GIT_INDEX_FILE="$idx"
+  private_git add -u || exit 1
+  repo_git ls-files -o --exclude-standard -z |
+    python3 -c 'import os,sys
+root, limit, left = os.fsencode(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+keep = []
+for f in sys.stdin.buffer.read().split(b"\0"):
+    if not f or f.endswith(b"/"): continue    # "/" = another git repo inside this one
+    try: size = os.lstat(os.path.join(root, f)).st_size
+    except (FileNotFoundError, NotADirectoryError): continue
+    if size > limit: continue
+    left -= size
+    if left < 0: sys.exit("too many untracked files to snapshot")
+    keep.append(f + b"\0")
+sys.stdout.buffer.write(b"".join(keep))' "$root" "$MAX_FILE" "$MAX_TOTAL" |
+    private_git update-index --add --remove -z --stdin || exit 1
+  private_git write-tree
+)
+
+load() {            # read this session's repo; fails if the session isn't tracked
+  root="$(cat "$D/repo" 2>/dev/null)" && [ -n "$root" ]
+}
+
+# ---- sessions ----------------------------------------------------------------
+
+background() {      # run this script again, detached, as: <mode> <session folder>
+  "$0" "$@" >>"$STATE/log" 2>&1 </dev/null &
+  disown
+}
+
+lock() {            # one viewer job at a time per session; fails once the session ended
+  local n=0 holder
+  until ln -s "$$" "$D/lock" 2>/dev/null; do    # the link's target is the holder's pid
+    [ -d "$D" ] || return 1
+    holder="$(readlink "$D/lock")"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -f "${D:?}/lock"; continue; fi
+    n=$((n + 1)); [ "$n" -lt 150 ] || return 1  # 30 s: leave it to the next turn
+    sleep 0.2
+  done
+  trap '[ "$(readlink "$D/lock")" = "$$" ] && rm -f "${D:?}/lock"' EXIT
+}
+
+is_session() {      # is $1 really one of our session folders?
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/repo" ] && [ -f "$1/workspace" ] || return 1
+  printf '%s\n' "${1##*/}" | grep -Eq '^[A-Za-z0-9-]+_[0-9]+_[A-Za-z0-9]{6}$'
+}
+
+retire() {          # end session folder $1: later jobs see it gone, its viewers get closed
+  local dead="$STATE/ended.${1##*/}"
+  is_session "$1" && mv "$1" "$dead" 2>/dev/null && background _close "$dead"
+}
+
+retire_old_files() { # the first version of this script kept loose files per terminal
+  local old="$STATE/$CMUX_SURFACE_ID" dead f
+  [ -f "$old.repo" ] || return 0
+  dead="$(mktemp -d "$STATE/ended.${CMUX_SURFACE_ID}_0_XXXXXX")" || return 0
+  for f in repo log b.ref b.hash b.closed t.ref t.base t.patch t.closed; do
+    [ -f "$old.$f" ] && mv "$old.$f" "$dead/$f"
+  done
+  echo "$CMUX_WORKSPACE_ID" >"$dead/workspace"
+  background _close "$dead"
+}
+
+begin() {           # start tracking the repo that contains folder $1
+  local d pid me
+  me="$(claude_pid)"
+  for d in "$STATE"/*_*_*; do
+    is_session "$d" || continue
+    pid="${d%_*}"; pid="${pid##*_}"
+    case "$d" in
+      "$STATE/$CMUX_SURFACE_ID"_*)
+        # Still live, in this terminal: we were started from inside it.
+        [ "$pid" = "$me" ] || [ "$pid" = 0 ] || has_ended "$pid" || return 1
+        retire "$d" ;;                          # this session resuming, or a crashed one
+      *) has_ended "$pid" && retire "$d" ;;     # crashed in another terminal
+    esac
+  done
+  retire_old_files
+  root="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  D="$(mktemp -d "$STATE/${CMUX_SURFACE_ID}_${me}_XXXXXX")" || return 1
+  echo "$CMUX_WORKSPACE_ID" >"$D/workspace"
+  echo "$root" >"$D/repo"
+  background _open "$D"
 }
 
 case "$mode" in
+start|turn-start|refresh|stop)
+  mkdir -p "$STATE" && chmod 700 "$STATE" || exit 0
+  input="$(cat 2>/dev/null || true)"
+  field() { printf '%s' "$input" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get(sys.argv[1], ""))
+except Exception: pass' "$1"; }
+  D=""
+  if [ "$mode" != start ]; then
+    for d in "$STATE/${CMUX_SURFACE_ID}_$(claude_pid)"_*; do is_session "$d" && D="$d"; done
+  fi
+  ;;
+_open|_refresh|_close)
+  D="${2:-}"; name="${D##*/}"
+  [ "$D" = "$STATE/$name" ] && [ -f "$D/workspace" ] && [ ! -L "$D" ] || exit 0
+  case "$mode:$name" in _close:ended.*_*_*) ;; _close:*) exit 0 ;; *) is_session "$D" || exit 0 ;; esac
+  CMUX_WORKSPACE_ID="$(cat "$D/workspace")"
+  ;;
+*) exit 0 ;;
+esac
+
+case "$mode" in
 start)
-  cwd="$(field cwd)"; [ -n "$cwd" ] || cwd="$PWD"
-  root="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || exit 0
-  # Resumed session in a terminal that already has a viewer: keep it.
-  if [ -f "$S.b.ref" ] && viewer_exists "$(cat "$S.b.ref")"; then exit 0; fi
-  rm -f "$S".*.closed
-  echo "$root" >"$S.repo"
-  ( before="$(focused)"
-    open_viewer b "$root" --branch && diff_hash "$root" >"$S.b.hash"
-    restore_focus "$before" ) >>"$LOG" 2>&1 </dev/null &
-  disown
+  cwd="$(field cwd)"
+  begin "${cwd:-$PWD}"
   ;;
 
 turn-start)
   # Runs before Claude starts on your message, so it must finish first.
-  [ -f "$S.repo" ] && [ ! -f "$S.t.closed" ] || exit 0
-  snapshot "$(cat "$S.repo")" >"$S.t.base" 2>>"$LOG" || rm -f "$S.t.base"
+  if [ -z "$D" ] && [ -f "$STATE/$CMUX_SURFACE_ID.repo" ]; then
+    cwd="$(field cwd)"
+    begin "${cwd:-$PWD}"
+  fi
+  [ -n "$D" ] && load && [ ! -f "$D/t.closed" ] || exit 0
+  rm -rf "${D:?}/objects"; rm -f "${D:?}/t.base"
+  mkdir "$D/objects" || exit 0
+  base="$(snapshot 2>>"$STATE/log")" && echo "$base" >"$D/t.base"
   ;;
 
 refresh)
-  [ -f "$S.repo" ] || exit 0
-  (
-    root="$(cat "$S.repo")"
-    title="$(basename "$root")"
-    before="$(focused)"
-
-    if tab_wanted b; then
-      new="$(diff_hash "$root")"
-      if [ "$new" != "$(cat "$S.b.hash" 2>/dev/null)" ]; then
-        replace_tab b "$root" --branch && echo "$new" >"$S.b.hash"
-      fi
+  [ -n "$D" ] && load || exit 0
+  # Work out the turn's diff now, before your next message can start changing files.
+  if [ -s "$D/t.base" ]; then
+    base="$(cat "$D/t.base")"; rm -f "${D:?}/t.base"
+    if now="$(snapshot 2>>"$STATE/log")" &&
+       private_git diff --no-ext-diff --no-color "$base" "$now" >"$D/t.new" 2>>"$STATE/log"; then
+      mv "$D/t.new" "$D/t.patch" && : >"$D/t.pending"
     fi
-
-    if [ -s "$S.t.base" ] && tab_wanted t; then
-      base="$(cat "$S.t.base")"; rm -f "$S.t.base"
-      now="$(snapshot "$root")"
-      if [ -n "$now" ]; then
-        git -C "$root" diff --no-ext-diff --no-color "$base" "$now" >"$S.t.patch" 2>>"$LOG"
-        if [ -s "$S.t.patch" ]; then
-          replace_tab t "$root" "$S.t.patch" --title "Claude last turn — $title"
-        else
-          # This turn changed nothing: drop the previous turn's tab.
-          close_ref "$(cat "$S.t.ref" 2>/dev/null)"; rm -f "$S.t.ref"
-        fi
-      fi
-    fi
-    restore_focus "$before"
-  ) >>"$LOG" 2>&1 </dev/null &
-  disown
+  fi
+  background _refresh "$D"
   ;;
 
 stop)
   [ "$(field reason)" = "clear" ] && exit 0   # /clear: same terminal carries on
-  for tab in b t; do close_ref "$(cat "$S.$tab.ref" 2>/dev/null)"; done
-  rm -f "$S".*.ref "$S".*.closed "$S.repo" "$S.b.hash" "$S.t.base" "$S.t.patch"
+  [ -n "$D" ] && retire "$D"
   ;;
-esac
+
+# ---- background jobs ----
+
+_open)
+  load && lock || exit 0
+  before="$(focused)"
+  hash="$(branch_hash)"
+  replace_tab b --branch && echo "$hash" >"$D/b.hash"
+  restore_focus "$before"
+  ;;
+
+_refresh)
+  load && lock || exit 0
+  before="$(focused)"
+  if tab_wanted b; then
+    if hash="$(branch_hash)" && [ "$hash" != "$(cat "$D/b.hash" 2>/dev/null)" ]; then
+      replace_tab b --branch && echo "$hash" >"$D/b.hash"
+    fi
+  fi
+  if rm "${D:?}/t.pending" 2>/dev/null && tab_wanted t; then
+    if [ -s "$D/t.patch" ]; then
+      replace_tab t "$D/t.patch" --title "Claude last turn — $(basename "$root")"
+    else
+      # This turn changed nothing: drop the previous turn's tab.
+      close_ref "$(ref_of t)"; rm -f "${D:?}/t.ref"
+    fi
+  fi
+  restore_focus "$before"
+  ;;
+
+_close)
+  trap '' HUP
+  for tab in b t; do close_ref "$(ref_of "$tab")"; done
+  rm -rf "${D:?}"
+  # Keep the log small.
+  [ "$(wc -c <"$STATE/log")" -lt 100000 ] || : >"$STATE/log"
+  ;;
+esac 2>/dev/null
 exit 0

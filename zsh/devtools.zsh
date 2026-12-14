@@ -2,11 +2,11 @@
 # Colours avoid red-vs-green; meaning is carried by symbols or style too.
 
 DOTFILES="${DOTFILES:-$HOME/Developer/dotfiles}"
-BREW="${HOMEBREW_PREFIX:-/opt/homebrew}"
+BREW="${HOMEBREW_PREFIX:-$(brew --prefix 2>/dev/null || echo /opt/homebrew)}"
 
 # Agents (Claude Code sets CLAUDECODE=1; Codex sets CODEX_SANDBOX*) get plain
 # tools: no aliases, no fancy prompt, so command output stays predictable.
-_is_agent_shell() { [[ -n "$CLAUDECODE" || -n "$CODEX_SANDBOX" || -n "$CODEX_SANDBOX_NETWORK_DISABLED" ]]; }
+_is_agent_shell() { [[ -n "${CLAUDECODE:-}${CODEX_SANDBOX:-}${CODEX_SANDBOX_NETWORK_DISABLED:-}" ]]; }
 
 # --- Always on (useful for agents too) ---------------------------------------
 command -v mise   >/dev/null && eval "$(mise activate zsh)"     # per-project tool versions
@@ -14,6 +14,11 @@ command -v direnv >/dev/null && eval "$(direnv hook zsh)"       # per-project en
 
 [[ -o interactive ]] || return 0
 _is_agent_shell && return 0
+
+# --- Tab completion (before zoxide, which adds its own): menu you can arrow through, case-insensitive matching
+autoload -Uz compinit && compinit -C
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'
 
 # --- zoxide: `z foo` jumps to the best-matching folder, `zi` picks from a list
 command -v zoxide >/dev/null && eval "$(zoxide init zsh)"
@@ -50,11 +55,6 @@ if [[ -r $BREW/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
   ZSH_AUTOSUGGEST_STRATEGY=(history completion)
   source $BREW/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 fi
-
-# Tab completion: menu you can arrow through, case-insensitive matching
-autoload -Uz compinit && compinit -C
-zstyle ':completion:*' menu select
-zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'
 
 # --- Syntax highlighting (must be last). Default is green=ok / red=bad;
 # here: known commands blue bold, unknown magenta underlined.

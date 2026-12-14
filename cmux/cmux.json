@@ -8,8 +8,8 @@
       "subtitle": "Open this branch's changes in the diff viewer",
       "keywords": ["diff", "review", "changes", "git"],
       // Runs in a short-lived helper tab so it never types into a running agent.
-      // The script replaces any diff pane already open (one diff pane, refreshed
-      // on each click), retries cmux's flaky socket, and shows other errors.
+      // The script replaces the diff from the previous click, retries cmux's
+      // flaky socket, and shows other errors.
       "command": "~/Developer/dotfiles/cmux/show-changes.sh; exit",
       "target": "newTabInCurrentPane",
       "icon": { "type": "symbol", "name": "plusminus" }
