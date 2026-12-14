@@ -8,10 +8,9 @@
       "subtitle": "Open this branch's changes in the diff viewer",
       "keywords": ["diff", "review", "changes", "git"],
       // Runs in a short-lived helper tab so it never types into a running agent.
-      // cmux 0.65.2 drops about half of all larger socket requests at random
-      // (manaflow-ai/cmux#21222), so this retries socket errors up to 12 times.
-      // Any other error (not a git folder, for example) is shown and the tab stays open.
-      "command": "n=0; until e=$(cmux diff --branch --focus true 2>&1); do n=$((n+1)); case \"$e\" in *ocket*) [ $n -lt 12 ] && continue;; esac; echo \"$e\"; echo 'Press Enter to close this tab.'; read -r _; break; done; exit",
+      // The script replaces any diff pane already open (one diff pane, refreshed
+      // on each click), retries cmux's flaky socket, and shows other errors.
+      "command": "~/Developer/dotfiles/cmux/show-changes.sh; exit",
       "target": "newTabInCurrentPane",
       "icon": { "type": "symbol", "name": "plusminus" }
     }
