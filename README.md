@@ -10,6 +10,7 @@ Shell setup for the Mac (cmux / Ghostty, zsh).
   - **Claude last turn** shows only what the latest turn changed, new files included. cmux's own Last turn source doesn't record Claude Code turns (cmux 0.65.2), hence this.
 
   It snapshots the work tree when you send a message and compares it when Claude finishes. Nothing is staged, committed or written to your repo: snapshots live in `~/.local/state/cmux-diff-pane`, readable only by you, and are deleted when the session ends. They include untracked files that git doesn't ignore, up to 5 MB each and 50 MB in total. The tabs open without taking focus, close at session end, and stay closed for the session if you close them. Skip it for one session with `CMUX_DIFF_PANE=0 claude`.
+- `cmux/diff-colors.sh`: recolours an open cmux diff viewer for red-green colour deficiency: deleted lines on red with a striped edge, added lines on a bluish green with a solid edge, near-white text on both. The button and the hooks run it. The colours are in `cmux/diff-colors.js`. Diffs you open with plain `cmux diff` keep cmux's colours.
 - `ghostty.config`: a copy of `~/.config/ghostty/config` (cmux reads it too): colour-blind-safe palette, black background, split keys. After changing the live file, copy it back here: `cp ~/.config/ghostty/config ~/Developer/dotfiles/ghostty.config`.
 
 ## Install on a new Mac

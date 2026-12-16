@@ -34,6 +34,7 @@ fi
 old=$(cat "$saved" 2>/dev/null)
 mkdir -p "$state" && chmod 700 "$state"
 printf '%s' "$opened" | grep -o 'surface=surface:[0-9]*' | head -1 | cut -d= -f2 >"$saved"
+"$HOME/Developer/dotfiles/cmux/diff-colors.sh" "$(cat "$saved")" 2>/dev/null
 
 # cmux can reuse surface numbers, so only close it if it is still a diff viewer,
 # and not the new one or one that belongs to a Claude session.
