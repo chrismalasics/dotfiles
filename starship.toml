@@ -1,5 +1,5 @@
 # Minimal Starship prompt: folder · branch status · language versions · slow-command time
-# Git status uses symbols (+ staged, ! modified, ? untracked, ⇡⇣ ahead/behind), not red/green.
+# Git status keeps its symbols, including ⇡⇣ for ahead/behind.
 add_newline = false
 format = "$directory$git_branch$git_status$nodejs$python$cmd_duration$line_break$character"
 
@@ -10,18 +10,25 @@ truncate_to_repo = false
 
 [git_branch]
 format = "[⎇ $branch]($style) "
-style = "blue"
+style = "purple" # Starship's name for ANSI magenta (slot 5)
 
 [git_status]
-style = "bold magenta"
+style = "bold white"
+conflicted = "[=](bold red underline)"
+deleted = "[✘](bold red)"
+renamed = "[»](bold blue)"
+modified = "[!](bold blue)"
+typechanged = "[T](bold blue)"
+staged = "[+](bold green)"
+untracked = "[?](bold green)"
 
 [nodejs]
 format = "[node $version]($style) "
-style = "dimmed white"
+style = "white"
 
 [python]
 format = "[py $version]($style) "
-style = "dimmed white"
+style = "white"
 
 [cmd_duration]
 min_time = 3000
@@ -29,5 +36,9 @@ format = "[took $duration]($style) "
 style = "yellow"
 
 [character]
-success_symbol = "[❯](bold blue)"
-error_symbol = "[✗](bold yellow)"
+success_symbol = "[❯](bold green)"
+error_symbol = "[✗](bold red)"
+vimcmd_symbol = "[❮](bold blue)"
+vimcmd_visual_symbol = "[V❮](bold yellow)"
+vimcmd_replace_symbol = "[R❮](bold yellow)"
+vimcmd_replace_one_symbol = "[r❮](bold yellow)"
