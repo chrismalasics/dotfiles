@@ -22,6 +22,8 @@ The palette is tuned for strong green-weak (deutan) vision. Red has little blue 
 - Paths are cyan and commands are bold blue. In zsh, an existing path is underlined, an unknown command is red and underlined, and yellow flags expansions and redirects. Suggestions and comments are grey. A failed command leaves a red `✗` in the prompt.
 - fzf underlines matches. The current row has a cyan background and a `❯`, marked rows a yellow background and a `+`. bat and delta use the `ansi` syntax theme.
 
+To find out what suits your own eyes, open `colour-vision-test.html` in a browser. It takes about 3 to 5 minutes, estimates which colours you find hard to tell apart and how strongly, and suggests what to look for in a palette. It runs offline and saves nothing. It is a screening estimate, not a diagnosis. The palette here was tuned from one such result, so change it if yours differs.
+
 ## Install on a new Mac
 
 You need [Homebrew](https://brew.sh) and the Xcode Command Line Tools (`xcode-select --install`, for `git` and `python3`). The terminal parts also need [cmux](https://cmux.com) or [Ghostty](https://ghostty.org), and the diff panes need cmux and [Claude Code](https://code.claude.com/docs).
