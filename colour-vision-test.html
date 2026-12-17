@@ -1,0 +1,80 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Colour vision test</title>
+<style>
+body{margin:0;background:#1b1b1b;color:#eee;font:16px/1.5 system-ui;display:flex;justify-content:center}
+main{max-width:560px;padding:24px;width:100%;box-sizing:border-box}
+h1{font-size:22px;margin:0 0 12px}h2{font-size:17px;margin:20px 0 0}summary{cursor:pointer}canvas{width:100%;max-width:480px;display:block;margin:0 auto}
+button{font:inherit;color:#fff;background:#444;border:1px solid #999;border-radius:6px;padding:10px 18px;cursor:pointer}
+button:focus-visible{outline:3px solid #fff}
+.pad{display:grid;grid-template-columns:repeat(3,64px);gap:6px;justify-content:center;margin:14px 0}
+.pad button{padding:10px 0}#bar{height:4px;background:#444;margin-bottom:12px}#bar i{display:block;height:4px;background:#ddd;width:0}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #555}
+[hidden]{display:none!important}pre{white-space:pre-wrap;font-size:12px;color:#bbb}
+</style><main>
+<section id="intro"><h1>Colour vision test</h1>
+<p>You'll see a ring of dots with a gap in it, about 70 times. Press the <b>arrow key</b> pointing to the gap, or click an arrow.</p>
+<p>It takes about 3 to 5 minutes and gets hard on purpose. If you can't see a ring, guess. Dot brightness is random, so ignore it.</p>
+<ul><li>Turn off Night Shift, True Tone and f.lux.</li><li>Turn screen brightness up and avoid glare.</li><li>Sit at your normal distance. Don't wear tinted lenses.</li></ul>
+<p>Nothing you do here is saved or sent anywhere.</p><button id="go">Start</button></section>
+<section id="run" hidden><div id="bar"><i></i></div><canvas id="c" width="960" height="960" aria-label="Dots containing a ring with a gap"></canvas>
+<div class="pad"><span></span><button data-d="0" aria-label="Up">↑</button><span></span><button data-d="3" aria-label="Left">←</button><button data-d="2" aria-label="Down">↓</button><button data-d="1" aria-label="Right">→</button></div></section>
+<section id="done" hidden><h1 id="head"></h1><p id="say"></p><table id="tab"></table>
+<h2>Choosing colours</h2><p id="tips"></p>
+<p>This is a screening estimate on an uncalibrated screen, not a diagnosis. An optometrist can give you an exact answer.</p>
+<p><button id="again">Take it again</button></p>
+<details><summary>Raw result</summary><pre id="result"></pre></details></section>
+</main><script>
+// Modelled on the Cambridge Colour Test: finds the smallest colour difference you can see
+// along the red, green and blue-yellow confusion lines, with brightness randomised.
+// The cut-offs in LIM and verdict() are rough choices, not clinical ones.
+// --- model (u'v' chromaticity; distances are in units of 0.0001 u'v')
+const BG=[.1977,.4689],YS=[.07,.09,.11,.13,.15,.17];
+const AX={protan:{p:[.678,.501],s:1},deutan:{p:[-1.217,.782],s:-1},tritan:{p:[.257,0],s:1}};
+function rgbLin(u,v,Y){const X=Y*9*u/(4*v),Z=Y*(12-3*u-20*v)/(4*v);
+ return[3.2406*X-1.5372*Y-.4986*Z,-.9689*X+1.8758*Y+.0415*Z,.0557*X-.2040*Y+1.0570*Z]}
+function at(ax,d){const{p,s}=AX[ax],a=p[0]-BG[0],b=p[1]-BG[1],l=Math.hypot(a,b);return[BG[0]+s*a/l*d/1e4,BG[1]+s*b/l*d/1e4]}
+function maxD(ax){let d=0;while(d<1100&&YS.every(Y=>rgbLin(...at(ax,d+5),Y).every(c=>c>=0&&c<=1)))d+=5;return d}
+function css(uv,Y){return'rgb('+rgbLin(...uv,Y).map(c=>{c=Math.min(1,Math.max(0,c));return(255*(c<=.0031308?12.92*c:1.055*c**(1/2.4)-.055)).toFixed(1)}).join(' ')+')'}
+const pc=(d,t)=>.25+.73*(1-Math.exp(-Math.pow(d/t,3)));
+class Track{ // Bayesian threshold estimate
+ constructor(ax){this.ax=ax;this.max=maxD(ax);this.n=0;this.g=[];for(let x=Math.log(15);x<=Math.log(this.max*3);x+=.04)this.g.push(x);this.w=this.g.map(()=>1/this.g.length)}
+ q(f){let s=0;for(let i=0;i<this.g.length;i++){s+=this.w[i];if(s>=f)return Math.exp(this.g[i])}return Math.exp(this.g.at(-1))}
+ next(){return this.n<1?this.max:Math.min(this.max,this.q(.5)*(this.n%4==3?1.4:1))}
+ add(d,ok){this.n++;let s=0;this.w=this.w.map((w,i)=>{const p=pc(d,Math.exp(this.g[i]));w*=ok?p:1-p;s+=w;return w}).map(w=>w/s)}
+ get res(){return{threshold:Math.round(this.q(.5)),low:Math.round(this.q(.1)),high:Math.round(this.q(.9)),max:this.max}}
+}
+const N=22,LIM={protan:120,deutan:120,tritan:180};
+function verdict(r,checks){
+ const P=r.protan.threshold,D=r.deutan.threshold,rg=P>LIM.protan||D>LIM.deutan;
+ let type='none found',sev='';
+ if(rg){const k=P>r.protan.max&&D>r.deutan.max?1:P/D;type=k>1.2?'protan (red-weak)':k<1/1.2?'deutan (green-weak)':'red-green weakness, type unclear';
+  const m=Math.max(P,D);sev=m<250?'mild':m<550?'moderate':'strong'}
+ return{type,severity:sev,tritan:r.tritan.threshold>LIM.tritan?'raised':'normal',reliable:checks.ok>=checks.n-1}}
+if(typeof document!=='undefined'){
+const $=s=>document.querySelector(s),cv=$('#c'),g=cv.getContext('2d');
+const tr=Object.keys(AX).map(a=>new Track(a)),checks={n:0,ok:0},log=[];let cur=null,t0=0;
+const plan=[];for(let i=0;i<N;i++){const o=[0,1,2].sort(()=>Math.random()-.5);plan.push(...o);if(i%5==2)plan.push(-1)}
+let k=0;
+function draw(dir,uv,yy){g.fillStyle='#1b1b1b';g.fillRect(0,0,960,960);const pts=[],cell=new Map(),S=24;
+ for(let n=0;n<26000;n++){const r=n<7000?11+Math.random()*9:n<14000?8+Math.random()*4:5+Math.random()*3,a=Math.random()*6.2832,q=Math.sqrt(Math.random())*(470-r),x=480+q*Math.cos(a),y=480+q*Math.sin(a);
+  const cx=x/S|0,cy=y/S|0;let ok=true;for(let i=-2;i<=2&&ok;i++)for(let j=-2;j<=2&&ok;j++)for(const p of cell.get((cx+i)*99+cy+j)||[])if(Math.hypot(p[0]-x,p[1]-y)<p[2]+r+1.5){ok=false;break}
+  if(!ok)continue;const K=cx*99+cy;cell.has(K)||cell.set(K,[]);cell.get(K).push([x,y,r]);pts.push([x,y,r])}
+ const gx=[0,1,0,-1][dir],gy=[-1,0,1,0][dir];
+ for(const[x,y,r]of pts){const dx=x-480,dy=y-480,q=Math.hypot(dx,dy),along=dx*gx+dy*gy,across=Math.abs(dx*gy-dy*gx);
+  const ring=q>170&&q<340&&!(along>0&&across<85);const Y=YS[Math.random()*YS.length|0];
+  g.fillStyle=ring?(yy?css(BG,.6):css(uv,Y)):css(BG,Y);g.beginPath();g.arc(x,y,r,0,7);g.fill()}}
+function step(){if(k>=plan.length)return finish();$('#bar i').style.width=100*k/plan.length+'%';const i=plan[k],dir=Math.random()*4|0;
+ const d=i<0?0:tr[i].next();cur={i,dir,d};draw(dir,i<0?BG:at(tr[i].ax,d),i<0);t0=performance.now()}
+function answer(a){if(!cur||performance.now()-t0<150)return;const ok=a===cur.dir;if(cur.i<0){checks.n++;checks.ok+=ok}else{tr[cur.i].add(cur.d,ok);log.push([tr[cur.i].ax[0],Math.round(cur.d),+ok])}cur=null;k++;step()}
+function finish(){const r={};tr.forEach(t=>r[t.ax]=t.res);const v=verdict(r,checks);$('#run').hidden=true;$('#done').hidden=false;
+ const rg=v.type!=='none found',by=v.tritan==='raised';
+ $('#head').textContent=!v.reliable?'Not a reliable result':rg?`Likely ${v.severity} ${v.type}${by?', and weak on blue-yellow':''}`:by?'Likely weak on blue-yellow (tritan)':'No colour deficiency found';
+ $('#tips').textContent=(rg&&by?'Rely on light against dark rather than hue. ':rg?'Give your reds little blue and your greens plenty, and make one clearly lighter than the other. Blue against orange or yellow is the easiest pair. ':by?'Avoid relying on blue against green or yellow against pink. Red against a bluish green is easier to tell apart. ':'Most palettes should work for you. ')+'Add a sign, letter or underline wherever a colour carries meaning.';
+ $('#say').textContent=v.reliable?'Your check answers were consistent.':'You missed several easy checks, so ignore the figures below and take it again.';
+ $('#tab').innerHTML='<tr><th>Axis</th><th>You needed</th><th>Likely range</th><th>Typical</th></tr>'+Object.entries(r).map(([a,x])=>`<tr><td>${{protan:'Red (protan)',deutan:'Green (deutan)',tritan:'Blue-yellow (tritan)'}[a]}</td><td>${x.threshold>x.max?'over '+x.max:x.threshold}</td><td>${x.low}–${x.high}</td><td>under ${LIM[a]}</td></tr>`).join('');
+ $('#result').textContent=JSON.stringify({v,r,checks,log})}
+$('#again').onclick=()=>location.reload();
+$('#go').onclick=()=>{$('#intro').hidden=true;$('#run').hidden=false;step()};
+document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>answer(+b.dataset.d));
+addEventListener('keydown',e=>{const i=['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].indexOf(e.key);if(i>=0&&!$('#run').hidden){e.preventDefault();if(!e.repeat)answer(i)}});
+}
+</script></html>

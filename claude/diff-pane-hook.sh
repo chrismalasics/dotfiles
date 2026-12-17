@@ -154,6 +154,7 @@ replace_tab() {     # replace_tab <tab> <cmux diff args...>: open the new one, t
     [ "$(viewer_state "$ref")" = open ] && break
     sleep 0.2
   done
+  "${0%/*}/../cmux/diff-colors.sh" "$ref"
   # If the session ended meanwhile its folder is gone, so nobody else will close this.
   if [ ! -f "$D/$tab.ref" ]; then close_ref "$ref"; return 1; fi
   close_ref "$old"

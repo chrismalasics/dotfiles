@@ -1,0 +1,28 @@
+[core]
+    pager = delta
+
+[delta]
+    navigate = true
+    dark = true
+    true-color = always
+    syntax-theme = ansi
+    file-style = bold cyan
+    file-decoration-style = cyan ul
+    hunk-header-file-style = cyan
+    grep-file-style = cyan
+    grep-header-file-style = cyan
+    grep-line-number-style = brightblack
+    grep-match-word-style = bold ul black yellow
+    keep-plus-minus-markers = true
+    line-numbers = true
+    line-numbers-minus-style = bold red
+    line-numbers-plus-style = bold green
+    line-numbers-zero-style = brightblack
+
+    # Keep syntax on context lines. Match the dark line and word backgrounds
+    # in cmux/diff-colors.js, with plain white text on both.
+    minus-style = "brightwhite #a10d00"
+    plus-style = "brightwhite #007564"
+    minus-emph-style = "bold ul brightwhite #5c0800"
+    plus-emph-style = "bold ul brightwhite #004d42"
+    whitespace-error-style = bold ul black yellow
