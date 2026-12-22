@@ -1,6 +1,9 @@
 #!/bin/bash
 # Claude Code hooks that keep cmux's built-in diff viewer open beside a Claude
 # session (file tree, Viewed checkboxes, word wrap, comments to the agent).
+# Off unless the session is started with CMUX_DIFF_PANE=1, so agents can run
+# without a diff updating beside them. The ± toolbar button (cmux/show-changes.sh)
+# opens the branch diff when you want it.
 #
 #   diff-pane-hook.sh start        SessionStart (matcher startup|resume)
 #   diff-pane-hook.sh turn-start   UserPromptSubmit: snapshot the repo
@@ -18,7 +21,7 @@
 #                     it against the work tree when Claude finishes. Your own
 #                     edits during the turn show up too.
 # Close either tab yourself and it stays closed until the next session.
-# Only in cmux terminals inside a git repo. Skip with CMUX_DIFF_PANE=0.
+# Only in cmux terminals inside a git repo.
 #
 # Snapshots never touch the repo: the index and the git objects they need go in
 # this script's own state folder, readable only by you and deleted when the
@@ -30,7 +33,11 @@ umask 077
 mode="${1:-}"
 
 [ -n "${CMUX_SURFACE_ID:-}" ] || exit 0
-[ "${CMUX_DIFF_PANE:-1}" = "0" ] && exit 0
+[ "${CMUX_DIFF_PANE:-}" = "0" ] && exit 0
+# Only an opted-in session starts panes. One that already has them keeps them
+# until it ends, so its tabs still get refreshed and closed.
+opted_in() { [ "${CMUX_DIFF_PANE:-}" = "1" ]; }
+[ "$mode" != start ] || opted_in || exit 0
 case "$CMUX_SURFACE_ID" in *[!A-Za-z0-9-]*) exit 0 ;; esac
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/cmux-diff-pane"
@@ -299,7 +306,7 @@ start)
 
 turn-start)
   # Runs before Claude starts on your message, so it must finish first.
-  if [ -z "$D" ] && [ -f "$STATE/$CMUX_SURFACE_ID.repo" ]; then
+  if [ -z "$D" ] && opted_in && [ -f "$STATE/$CMUX_SURFACE_ID.repo" ]; then
     cwd="$(field cwd)"
     begin "${cwd:-$PWD}"
   fi
