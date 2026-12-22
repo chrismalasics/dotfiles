@@ -13,6 +13,16 @@
       "command": "~/Developer/dotfiles/cmux/show-changes.sh; exit",
       "target": "newTabInCurrentPane",
       "icon": { "type": "symbol", "name": "plusminus" }
+    },
+    "show-agents": {
+      "type": "command",
+      "title": "Agents panel",
+      "subtitle": "Show memory, instructions and settings in the right sidebar",
+      "keywords": ["claude", "codex", "memory", "settings"],
+      // Also refreshes the panel's file list.
+      "command": "~/Developer/dotfiles/cmux/show-agents.sh; exit",
+      "target": "newTabInCurrentPane",
+      "icon": { "type": "symbol", "name": "book" }
     }
   },
   "ui": {
@@ -22,6 +32,7 @@
         "cmux.newTerminal",
         "cmux.newBrowser",
         { "action": "show-changes", "tooltip": "Show changes (diff viewer)" },
+        { "action": "show-agents", "tooltip": "Agents panel (memory, settings)" },
         "cmux.splitRight",
         "cmux.splitDown"
       ]

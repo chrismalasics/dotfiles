@@ -75,3 +75,20 @@ For the diff panes, add these to `~/.claude/settings.json`. If it already has a 
 ```
 
 Keep secrets out of this repo. Per-project ones can go in that project's `.envrc` (loaded by direnv), as long as git ignores it: add `.envrc` to the project's `.gitignore`.
+
+## Agents in the cmux right sidebar
+
+Generate the private index, then select the native panel.
+
+```sh
+"$HOME/Developer/dotfiles/cmux/agent_panel.py" --refresh
+cmux right-sidebar set custom agents
+```
+
+The panel follows the selected workspace and its focused folder. Click Markdown for a formatted split or another file for a preview. Right-click a row to copy its path. Claude and Codex have separate views.
+
+The book button in each pane's toolbar (`cmux/show-agents.sh`) refreshes the list and shows the panel. Or run the generator again when files change. cmux hot-reloads `~/.config/cmux/sidebars/agents.js`. The file is private (0600) and contains labels and paths. The sidebar API has no background shell action. For a Claude command hook, use `"$HOME/Developer/dotfiles/cmux/agent_panel.py"` with no arguments. It runs quietly and exits successfully even if a refresh fails. Use `--refresh` to see errors.
+
+To add an agent, put one Python file in `cmux/agents/` with `NAME`, `SECTIONS` and `items(panel)`. Use `panel.file(section, path, label)` to add readable files. A call with no folder collects personal files once. Optional `INDEX_FILES` names identify subfolders with their own instructions.
+
+Run `python3 cmux/test-agents-sidebar.py` for the offline fixture and JavaScript checks.
