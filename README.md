@@ -7,11 +7,11 @@ Shell setup for the Mac (cmux / Ghostty, zsh).
 - `starship.toml` sets the prompt. Git status shows `+` staged, `!` modified, `?` untracked, `✘` deleted and `⇡⇣` ahead or behind.
 - `git/delta.gitconfig` uses delta as the Git pager. It keeps the `+` and `-` signs, shows old and new line numbers and underlines changed words. The line and word backgrounds match the cmux diff panes.
 - `cmux/cmux.json`: cmux settings for every project under `~/Developer`, linked from `~/Developer/.cmux/cmux.json`. Adds a ± "Show changes" button to each pane's toolbar that opens the branch diff as a split, replacing the one from the previous click. The work is in `cmux/show-changes.sh`, which retries because cmux 0.65.2 drops larger socket requests at random.
-- `claude/diff-pane-hook.sh`: Claude Code hooks that keep cmux's built-in diff viewer open beside each Claude session started inside a git repo, in two tabs:
+- `claude/diff-pane-hook.sh`: Claude Code hooks that can keep cmux's built-in diff viewer open beside a Claude session started inside a git repo. They are off by default, so an agent runs without a diff updating beside it: use the ± button when it has finished. Turn them on for one session with `CMUX_DIFF_PANE=1 claude`. That session gets two tabs:
   - **Branch diff** opens at session start and is replaced after each Claude turn when the diff changed (cmux's viewer is a snapshot).
   - **Claude last turn** shows only what the latest turn changed, new files included. cmux's own Last turn source doesn't record Claude Code turns (cmux 0.65.2), hence this.
 
-  It snapshots the work tree when you send a message and compares it when Claude finishes. Nothing is staged, committed or written to your repo: snapshots live in `~/.local/state/cmux-diff-pane`, readable only by you, and are deleted when the session ends. They include untracked files that git doesn't ignore, up to 5 MB each and 50 MB in total. The tabs open without taking focus, close at session end, and stay closed for the session if you close them. Skip it for one session with `CMUX_DIFF_PANE=0 claude`.
+  It snapshots the work tree when you send a message and compares it when Claude finishes. Nothing is staged, committed or written to your repo: snapshots live in `~/.local/state/cmux-diff-pane`, readable only by you, and are deleted when the session ends. They include untracked files that git doesn't ignore, up to 5 MB each and 50 MB in total. The tabs open without taking focus, close at session end, and stay closed for the session if you close them.
 - `cmux/diff-colors.sh` applies `cmux/diff-colors.js` when the button or hooks open a diff. Deleted lines have a red background and a striped edge, added lines a green background and a solid edge. Both use near-white text and underline changed words. Diffs you open with plain `cmux diff` keep cmux's colours.
 
 ## Colours
@@ -50,7 +50,7 @@ mkdir -p ~/Developer/.cmux && ln -s ~/Developer/dotfiles/cmux/cmux.json ~/Develo
 
 Then open a new terminal window.
 
-For the diff panes, add these to `~/.claude/settings.json`. If it already has a `hooks` section, merge them into it. Restart Claude Code afterwards.
+For the optional diff panes, add these to `~/.claude/settings.json`. If it already has a `hooks` section, merge them into it. Restart Claude Code afterwards.
 
 ```json
 {
